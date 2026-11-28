@@ -9,7 +9,7 @@ import hashlib
 
 from . import (build_target_candidate, patch_identity_pd3, patch_identity_vid,
                patch_partner_identity, patch_power_15v, patch_power_identity, patch_query02, patch_rtd2142_dptx_bt2020, patch_rtd2142_edid,
-               patch_rtd2142_hdr_avi,
+               patch_rtd2142_hdr_avi, patch_switch1_hpd,
                patch_switch1, patch_switch1_power, patch_versions)
 
 VL103_STOCK = '3763c9f3ed64316dc2faeb94dfe14dfb18da4fb1589298740a27979f3737cff3'
@@ -39,6 +39,8 @@ VL103_STEPS = (
     ('power: 7 W reserve, 15 V at least min(charger, 2.6 A), 5 V minus 7 W; console-powered identity stock',
      patch_power_identity.build_candidate,
      'c58387b0747997e470f99ab7a232f6b1fe02d052d55c3b663655b4aebbf46b93'),
+    ('Switch 1: HPD pulse on DP signal off/on after wake', patch_switch1_hpd.build_candidate,
+     '6b6803616ce97f6a5a8a7ade07955741e59d44e6ab574a552716ba54e1853dfd'),
 )
 RTD2142_STEPS = (
     ('HDMI AVI InfoFrame: BT.2020 when PQ/HLG HDR metadata is present',

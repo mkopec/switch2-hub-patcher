@@ -306,6 +306,82 @@ class PersonalityTests(unittest.TestCase):
         self.assertEqual(self.run_until(cpu, 0x7A10, {0x1AE7}), 0x1AE7)
         self.assertEqual(cpu.iram[0x28] & 0x60, 0)
 
+    # ------------------------------------------------------------ HPD pulse after wake
+    DP_STATE, DP_STATE2, HPD_CODE, HPD_PREV = 0x2944, 0x2945, 0x294A, 0x2949
+
+    def bit(self, cpu, n):
+        return bool(cpu.iram[0x20 + (n >> 3)] & (1 << (n & 7)))
+
+    def set_bit(self, cpu, n, v=True):
+        if v:
+            cpu.iram[0x20 + (n >> 3)] |= 1 << (n & 7)
+        else:
+            cpu.iram[0x20 + (n >> 3)] &= ~(1 << (n & 7)) & 0xFF
+
+    def signal(self, cmd, off, dp_state=0x9A, dp_state2=0x01):
+        """Step 7's Switch 1 reply builder entry (7A60) for `cmd`, r/w bit `off`."""
+        cpu = self.cpu(False)
+        cpu.xdata[self.DP_STATE], cpu.xdata[self.DP_STATE2] = dp_state, dp_state2
+        cpu.xdata[self.HPD_CODE] = cpu.xdata[self.HPD_PREV] = 0x02
+        cpu.setr(0, cmd)
+        cpu.setr(1, 1 if off else 0)
+        cpu.dptr = 0x1022
+        self.assertEqual(self.run_until(cpu, 0x7A60, {0x7A63}), 0x7A63)
+        self.assertEqual(cpu.dptr, 0x1022)
+        self.assertEqual(cpu.xdata[0x1022], 0x40)           # replayed reply byte
+        return cpu
+
+    def test_dp_signal_off_reports_hpd_low(self):
+        cpu = self.signal(0x1C, off=True)
+        self.assertEqual(cpu.xdata[self.DP_STATE], 0x1A)      # HPD (bit 7) cleared
+        self.assertEqual(cpu.xdata[self.DP_STATE2], 0x00)     # IRQ_HPD cleared
+        self.assertEqual((cpu.xdata[self.HPD_CODE], cpu.xdata[self.HPD_PREV]), (1, 1))
+        self.assertTrue(self.bit(cpu, 0x1C))                 # Attention requested
+        self.assertFalse(self.bit(cpu, 0x47))
+
+    def test_dp_signal_on_waits_for_the_low_attention(self):
+        cpu = self.signal(0x1C, off=False, dp_state=0x1A)
+        self.assertTrue(self.bit(cpu, 0x47))                 # pending
+        self.assertEqual(cpu.xdata[self.DP_STATE], 0x1A)      # not raised yet
+        cpu = self.signal(0x1C, off=False, dp_state=0x9A)    # HPD already high
+        self.assertFalse(self.bit(cpu, 0x47))
+        for cmd in (0x16, 0x20, 0x01):                       # other commands untouched
+            with self.subTest(cmd=cmd):
+                cpu = self.signal(cmd, off=True)
+                self.assertEqual(cpu.xdata[self.DP_STATE], 0x9A)
+                self.assertFalse(self.bit(cpu, 0x1C) or self.bit(cpu, 0x47))
+
+    def pending(self, b47, b1c):
+        cpu = self.cpu(False)
+        cpu.xdata[self.DP_STATE] = 0x1A
+        cpu.xdata[self.HPD_CODE] = cpu.xdata[self.HPD_PREV] = 0x01
+        self.set_bit(cpu, 0x47, b47)
+        self.set_bit(cpu, 0x1C, b1c)
+        self.assertEqual(self.run_until(cpu, 0x78F5, {0x18EB}), 0x18EB)
+        self.assertEqual(cpu.dptr, 0x2B82)                    # replayed
+        return cpu
+
+    def test_hpd_raised_after_the_low_attention(self):
+        cpu = self.pending(b47=True, b1c=True)                # low Attention still pending
+        self.assertEqual(cpu.xdata[self.DP_STATE], 0x1A)
+        self.assertTrue(self.bit(cpu, 0x47))
+        cpu = self.pending(b47=True, b1c=False)               # it was queued: raise HPD
+        self.assertEqual(cpu.xdata[self.DP_STATE], 0x9A)
+        self.assertEqual((cpu.xdata[self.HPD_CODE], cpu.xdata[self.HPD_PREV]), (2, 2))
+        self.assertTrue(self.bit(cpu, 0x1C) and self.bit(cpu, 0x22))
+        self.assertFalse(self.bit(cpu, 0x47))
+        cpu = self.pending(b47=False, b1c=False)              # nothing pending
+        self.assertEqual(cpu.xdata[self.DP_STATE], 0x1A)
+        self.assertFalse(self.bit(cpu, 0x1C))
+
+    def test_hpd_pending_cleared_on_reset_and_boot(self):
+        for entry, stop in ((0x7990, 0x7994), (0x7940, 0x1AE7)):
+            with self.subTest(entry=hex(entry)):
+                cpu = self.cpu(False)
+                cpu.iram[0x28] |= 0xE0                        # bits 45, 46, 47
+                self.assertEqual(self.run_until(cpu, entry, {stop}), stop)
+                self.assertEqual(cpu.iram[0x28] & 0xE0, 0)
+
     # ------------------------------------------------------------ power / Type-C
     CHARGER = {  # charger PDOs: (volt 50 mV, current 10 mA)
         '15V3A': ((100, 300), (180, 300), (300, 300), (400, 300)),
