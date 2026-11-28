@@ -153,12 +153,42 @@ class PersonalityTests(unittest.TestCase):
         self.assertIsNone(sent)
 
     # ------------------------------------------------------------ identity / DP
-    def identity(self, rev3, source=True, ama=False):
+    def identity(self, rev3, source=True, ama=False, partner_vid=0x057E):
+        """Discover Identity reply VDOs, after the partner answered our own
+        Discover Identity with `partner_vid` (None: no answer)."""
         cpu = self.cpu(rev3)
         if source:
             cpu.iram[0x36] |= 0x01                       # hub is the power source
-        self.run_until(cpu, 0x2524, {0x2579})
+        if partner_vid is not None:
+            cpu.xdata[0x28F3:0x28F5] = partner_vid.to_bytes(2, 'little')
+        cpu.xdata[0x28D1] = 0x01                         # transmitter idle
+        cpu.setr(3, 1)
+        cpu.setr(5, 1)
+        self.run_until(cpu, 0x251B, {0x2579})
         return bytes(cpu.xdata[0x1026:0x1036 if ama else 0x1032])
+
+    def test_identity_by_partner(self):
+        stock = self.image
+        stock_vdos = lambda rev3: (bytes([stock[0x1007], stock[0x1008]]) +
+                                   (b'\x60' if rev3 else b'\x00') + stock[0x6860:0x6861] +
+                                   stock[0x6861:0x6865] + stock[0x100B:0x100D] + stock[0x1009:0x100B])
+        cases = (  # rev3, hub is source, partner VID -> expected VDOs (ID header..Product)
+            (True, True, 0x057E, bytes.fromhex('7e056054 00000000 00006220')),   # Switch 2 dock
+            (True, True, 0x2109, None), (True, True, None, None),
+            (True, False, 0x057E, bytes.fromhex('7e056054 00000000 00006220')),
+            (False, True, 0x057E, bytes.fromhex('7e05006c 00000000 01000320')),  # Switch 1 dock
+            (False, True, 0x05AC, bytes.fromhex('7e05006c 00000000 01000320')),  # PD 2.0: never
+            (False, True, None, bytes.fromhex('7e05006c 00000000 01000320')),    # asked, step 8
+            (False, False, 0x057E, bytes.fromhex('7e05006c') + stock[0x6861:0x6865] +
+             stock[0x100B:0x100D] + stock[0x1009:0x100B]),                         # Nintendo VID only
+        )
+        for rev3, source, vid, want in cases:
+            with self.subTest(rev3=rev3, source=source, partner=vid):
+                got = self.identity(rev3, source, partner_vid=vid)
+                self.assertEqual(got, want if want else stock_vdos(rev3))
+                if not want:
+                    self.assertEqual(got[:2], bytes.fromhex('0921'))     # VID 2109
+                    self.assertEqual(got[10:12], bytes.fromhex('0301'))  # PID 0103
 
     def test_identity_ama_vdo(self):
         self.assertEqual(self.identity(False, ama=True)[12:], vdm(0x00000001))
@@ -217,6 +247,65 @@ class PersonalityTests(unittest.TestCase):
         self.assertEqual(self.dp_modes(rev3=True), bytes.fromhex('050c0000'))
         self.assertEqual(self.dp_modes(rev3=False, nak=True), bytes.fromhex('050c0000'))
 
+
+    # ------------------------------------------------------------ hub asks first
+    def ask(self, rev3, role=0x03, asked=False, evt0=0, result=0x01, evt1=0):
+        cpu = self.cpu(rev3)
+        cpu.result = result                              # TX outcome bits in pa_evt0
+
+        def on_call(c, target):
+            c.sent = bytes(c.xdata[0x1020:0x1040])
+            c.iram[0x4B] |= c.result
+            c.iram[0x4C] |= evt1
+            return True
+        cpu.on_call = on_call
+        cpu.iram[0x36] = role
+        cpu.iram[0x42], cpu.iram[0x43] = 0x1D, 0x17
+        cpu.iram[0x4B] = evt0
+        if asked:
+            cpu.iram[0x28] |= 0x40                       # bit 46
+        cpu.xdata[0x28D1] = 0x01
+        pc = self.run_until(cpu, 0x18E8, {0x18EB})
+        return pc, cpu
+
+    def test_hub_asks_discover_identity(self):
+        # PD 3.0 only; the hub waits for the TX result itself and stays in
+        # Src_Ready whatever it was (the stock VDM wait only leaves on "sent")
+        for name, result, left in (('sent', 0x01, 0x00), ('failed', 0x02, 0x00),
+                                   ('discarded', 0x04, 0x00), ('soft reset', 0x80, 0x80),
+                                   ('reply arrived', 0x11, 0x10)):
+            with self.subTest(name):
+                pc, cpu = self.ask(True, result=result)
+                self.assertEqual(pc, SENTINEL)                # returned from pa_pe_source
+                self.assertEqual(cpu.sent[:6], bytes.fromhex('af11 01a000ff'))
+                self.assertEqual(cpu.sent[6:], bytes(len(cpu.sent) - 6))
+                self.assertTrue(cpu.iram[0x28] & 0x40)
+                self.assertEqual((cpu.iram[0x42], cpu.iram[0x43]), (0x1D, 0x17))
+                self.assertEqual(cpu.iram[0x4B], left)
+        pc, cpu = self.ask(True, result=0, evt1=0x02)         # Hard_Reset: stock handler
+        self.assertEqual(pc, SENTINEL)
+        self.assertEqual(cpu.iram[0x4C] & 0x02, 0x02)
+
+    def test_hub_asks_only_once_as_dfp_source(self):
+        for name, rev3, kw in (('PD 2.0', False, {}), ('already asked', True, dict(asked=True)),
+                               ('UFP', True, dict(role=0x01)), ('sink', True, dict(role=0x02)),
+                               ('RX pending', True, dict(evt0=0x10))):
+            with self.subTest(name):
+                pc, cpu = self.ask(rev3, **kw)
+                self.assertEqual(pc, 0x18EB)                  # stock idle path
+                self.assertIsNone(cpu.sent)
+
+    def test_partner_forgotten_on_reset_and_boot(self):
+        cpu = self.cpu(False)
+        cpu.iram[0x28] |= 0x60
+        cpu.xdata[0x28F3:0x28F5] = b'\x7e\x05'
+        self.run_until(cpu, 0x591C, set())
+        self.assertEqual(cpu.iram[0x28] & 0x60, 0)
+        self.assertEqual(bytes(cpu.xdata[0x28F3:0x28F5]), b'\x00\x00')
+        cpu = self.cpu(False)
+        cpu.iram[0x28] |= 0x60
+        self.assertEqual(self.run_until(cpu, 0x7A10, {0x1AE7}), 0x1AE7)
+        self.assertEqual(cpu.iram[0x28] & 0x60, 0)
 
     # ------------------------------------------------------------ power / Type-C
     CHARGER = {  # charger PDOs: (volt 50 mV, current 10 mA)

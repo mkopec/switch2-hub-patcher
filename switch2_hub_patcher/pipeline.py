@@ -8,8 +8,8 @@ written in that case.
 import hashlib
 
 from . import (build_target_candidate, patch_identity_pd3, patch_identity_vid,
-               patch_power_15v, patch_query02, patch_rtd2142_hdr_avi, patch_switch1,
-               patch_switch1_power, patch_versions)
+               patch_partner_identity, patch_power_15v, patch_query02, patch_rtd2142_hdr_avi,
+               patch_switch1, patch_switch1_power, patch_versions)
 
 VL103_STOCK = '3763c9f3ed64316dc2faeb94dfe14dfb18da4fb1589298740a27979f3737cff3'
 RTD2142_STOCK = '17eea7286255892698066e0b46085dcb5a42855f9797f067041c2ee45104d802'
@@ -33,6 +33,8 @@ VL103_STEPS = (
      'bb0147097ad6f1a85b34d42a41b6e2bc68ba866583a0c5f7d0f7426454a7205e'),
     ('Switch 1 dock: identity as source, source-first with a charger', patch_switch1_power.build_candidate,
      '858e8c8e582a87d6282f220b3ce8877057d11b97b9528a4cb772fb57c15a1c25'),
+    ('identity: Nintendo only for Nintendo partners (hub asks first)', patch_partner_identity.build_candidate,
+     'ed8ff56cdc6eafcf4e32fdd2e5371dfe8ba47317f2564dae3ae8eea1f4205c40'),
 )
 RTD2142_STEPS = (
     ('HDMI AVI InfoFrame: BT.2020 when PQ/HLG HDR metadata is present',
