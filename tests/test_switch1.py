@@ -1,0 +1,271 @@
+"""Switch 1 / Switch 2 dock personalities on the patched VL103 image, in the
+emulator. Needs your own VL103 dump in S2HUB_VL103_DUMP and SDCC.
+
+The requests are what the consoles send: the Switch 1 side follows the Switch 1
+PD driver (bm92txx); the Switch 2 side follows the existing responder.
+"""
+import os
+import shutil
+import struct
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / 'reverse'))
+
+from emu51 import CPU  # noqa: E402
+
+HAVE_SDCC = all(shutil.which(t) for t in ('sdas8051', 'sdld'))
+SENTINEL = 0xFFF0
+PA_TX_START = 0x65D5
+FALLBACK = 0x5D43                       # stock pa_src_ready_rx after the router
+
+
+def vdm(*words):
+    return b''.join(struct.pack('<I', w) for w in words)
+
+
+@unittest.skipUnless(HAVE_SDCC, 'SDCC (sdas8051/sdld) not installed')
+class PersonalityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        path = os.environ.get('S2HUB_VL103_DUMP')
+        if not path:
+            raise unittest.SkipTest('S2HUB_VL103_DUMP not set')
+        from switch2_hub_patcher import pipeline
+        cls.image = pipeline.patch_vl103(Path(path).read_bytes(), log=lambda _: None)
+
+    def cpu(self, rev3):
+        cpu = CPU(self.image)
+        cpu.sfr[0x81] = 0xA1
+        if rev3:
+            cpu.iram[0x20] |= 0x08                # bit 03 pa_pd_rev3
+        cpu.intercept = {PA_TX_START}
+        cpu.sent = None
+
+        def on_call(c, target):
+            c.sent = bytes(c.xdata[0x1020:0x1040])
+            return True
+        cpu.on_call = on_call
+        return cpu
+
+    def run_until(self, cpu, entry, stops, max_steps=20000):
+        cpu.push(SENTINEL & 0xFF)
+        cpu.push(SENTINEL >> 8)
+        cpu.pc = entry
+        for _ in range(max_steps):
+            if cpu.pc in stops or cpu.pc == SENTINEL:
+                return cpu.pc
+            cpu.step()
+        self.fail(f'no stop after {max_steps} steps (pc {cpu.pc:04X})')
+
+    def router(self, message, rev3, entered=True):
+        """Feed one received SOP VDM to the Src_Ready responder. Returns
+        (reply bytes from 1020 or None, cpu)."""
+        cpu = self.cpu(rev3)
+        cpu.iram[0x42], cpu.iram[0x43] = 0x1D, 0x17      # Src_Ready
+        cpu.iram[0x36] = 0x01                            # source, UFP
+        cpu.iram[0x4B] = 0x10                            # message received
+        cpu.iram[0x2C] = 0x2F                            # VDM
+        cpu.iram[0x2B] = len(message) // 4               # NDO incl. header
+        if entered:
+            cpu.iram[0x28] |= 0x20                       # bit 45: mode entered
+        cpu.xdata[0x28D1] = 0x01                         # transmitter idle
+        cpu.xdata[0x28D3:0x28D3 + len(message)] = message
+        pc = self.run_until(cpu, 0x7000, {FALLBACK})
+        if pc == FALLBACK:
+            self.assertIsNone(cpu.sent)
+            return None, cpu
+        self.assertIsNotNone(cpu.sent, 'router returned without sending')
+        return cpu.sent, cpu
+
+    # ------------------------------------------------------------ Switch 1
+    # The official Switch 1 dock's replies (its MCU firmware 0x02590610, and the
+    # version values HOS recorded from it: CradleFirmwareInfo).
+    DOCK_VDO2 = {0x01: 0, 0x06: 0x00181002, 0x0B: 0x00000C9A, 0x10: 0x00000C9A,
+                 0x16: 0, 0x18: 0x02590610}
+
+    def switch1_reply(self, cmd, status):
+        """PD header (PD 2.0, UFP, source, Vendor_Defined) + reply VDOs."""
+        ndo = 3 if cmd in self.DOCK_VDO2 else 2
+        body = vdm(0x057E0040, status | 0x00000200 | ((cmd + 1) << 16))
+        if ndo == 3:
+            body += vdm(self.DOCK_VDO2[cmd])
+        return bytes([0x4F, (ndo << 4) | 1]) + body
+
+    def test_switch1_commands(self):
+        cases = (  # request VDOs (VDO1 = [r/w, host, cmd, 0]), reply VDO1 byte 0
+            ((0x00160100,), 0),                          # DEVICE_STATE (read)
+            ((0x00010101, 0x40000080), 1),               # LED_CONTROL (write)
+            ((0x00010100,), 0),                          # LED_CONTROL (read)
+            ((0x00060100,), 0),                          # DP2HDMI fw version
+            ((0x000B0100,), 0),                          # PDC-H fw version
+            ((0x00100100,), 0),                          # PDC-A fw version
+            ((0x00180100,), 0),                          # MCU fw version
+            ((0x00200101,), 0),                          # HUB_CONTROL enable: not busy
+            ((0x00200100,), 0),                          # HUB_CONTROL disable
+            ((0x001E0100,), 0),                          # HUB_RESET
+            ((0x001C0101,), 1),                          # DP_SIGNAL_DISABLE (sleep)
+            ((0x001C0100,), 0),                          # DP_SIGNAL_DISABLE (wake)
+            ((0x00160100, 0x12345678), 0),               # extra VDOs are ignored
+        )
+        for vdos, status in cases:
+            cmd = (vdos[0] >> 16) & 0xFF
+            with self.subTest(vdo1=hex(vdos[0])):
+                sent, cpu = self.router(vdm(0x057E0000, *vdos), rev3=False)
+                want = self.switch1_reply(cmd, status)
+                self.assertEqual(sent[:len(want)], want)
+                self.assertEqual(sent[len(want):], bytes(len(sent) - len(want)))
+                self.assertEqual((cpu.iram[0x43], cpu.iram[0x42]), (0x72, 0x78))
+
+    def test_switch1_device_state_not_old_firmware(self):
+        sent, _ = self.router(vdm(0x057E0000, 0x00160100), rev3=False)
+        self.assertEqual(sent[12] & 0x02, 0)            # VDO2 byte 2 bit 1
+
+    def test_switch1_rejects(self):
+        cases = (
+            ('PD 3.0 partner', vdm(0x057E0000, 0x00160100), True, True),
+            ('mode not entered', vdm(0x057E0000, 0x00160100), False, False),
+            ('unknown command', vdm(0x057E0000, 0x00170100), False, True),
+            ('no reply on dock (0x0D)', vdm(0x057E0000, 0x000D0100), False, True),
+            ('dock as source', vdm(0x057E0000, 0x00160200), False, True),
+            ('header only', vdm(0x057E0000), False, True),
+            ('reply type', vdm(0x057E0040, 0x00160100), False, True),
+        )
+        for name, message, rev3, entered in cases:
+            with self.subTest(name):
+                sent, _ = self.router(message, rev3, entered)
+                self.assertIsNone(sent)
+
+    def test_switch1_enter_mode(self):
+        sent, cpu = self.router(vdm(0x057E8104), rev3=False, entered=False)
+        self.assertEqual(sent[:6], bytes([0x4F, 0x11]) + vdm(0x057E8144))
+        self.assertTrue(cpu.iram[0x28] & 0x20)          # bit 45 set
+
+    # ------------------------------------------------------------ Switch 2
+    def test_switch2_commands_only_from_pd3(self):
+        message = vdm(0x057E0001, 0x00000020)
+        sent, _ = self.router(message, rev3=True)
+        self.assertEqual(sent[:10], bytes([0x8F, 0x31]) + vdm(0x057E0041, 0x00000020))
+        sent, _ = self.router(message, rev3=False)
+        self.assertIsNone(sent)
+
+    # ------------------------------------------------------------ identity / DP
+    def identity(self, rev3, source=True, ama=False):
+        cpu = self.cpu(rev3)
+        if source:
+            cpu.iram[0x36] |= 0x01                       # hub is the power source
+        self.run_until(cpu, 0x2524, {0x2579})
+        return bytes(cpu.xdata[0x1026:0x1036 if ama else 0x1032])
+
+    def test_identity_ama_vdo(self):
+        self.assertEqual(self.identity(False, ama=True)[12:], vdm(0x00000001))
+        stock = self.identity(False, source=False, ama=True)
+        self.assertEqual(stock[12:], self.image[0x6869:0x686D])      # template AMA VDO
+        self.assertEqual(stock[4:8], self.image[0x6861:0x6865])      # template Cert Stat
+
+    def test_identity_pd2_is_switch1_dock(self):
+        ids = self.identity(rev3=False)
+        id_header, _, product = struct.unpack('<III', ids)
+        self.assertEqual(id_header & 0xFFFF, 0x057E)     # VID
+        self.assertEqual((id_header >> 27) & 7, 5)       # Alternate Mode Adapter
+        self.assertEqual(product >> 16, 0x2003)          # PID: Nintendo dock
+        self.assertEqual(ids[4:8], bytes(4))             # Cert Stat 0, as the dock
+
+    def test_identity_as_sink_keeps_stock_pid(self):
+        # powered by the console (OTG): no Nintendo dock PID, so the console
+        # takes its generic DP-hub path
+        _, _, product = struct.unpack('<III', self.identity(rev3=False, source=False))
+        stock = self.image[0x1009] | self.image[0x100A] << 8
+        self.assertEqual(product >> 16, stock)
+        self.assertNotEqual(stock, 0x2003)
+
+    def svids(self, rev3, source=True, nak=False):
+        cpu = self.cpu(rev3)
+        if source:
+            cpu.iram[0x36] |= 0x01
+        if nak:
+            cpu.iram[0x24] |= 0x20
+        cpu.xdata[0x1020:0x1022] = bytes([0x4F, 0x31])                # NDO 3 built
+        cpu.xdata[0x1026:0x102E] = vdm(0xFF01057E, 0)
+        self.run_until(cpu, 0x25FF, {0x260F})
+        self.assertIsNotNone(cpu.sent)
+        return cpu.sent[1] >> 4 & 7, cpu.sent[6:14]
+
+    def test_discover_svids(self):
+        # as the official Switch 1 dock: NDO 2, 057EFF01; otherwise unchanged
+        self.assertEqual(self.svids(False), (2, vdm(0x057EFF01, 0)))
+        self.assertEqual(self.svids(False, source=False), (3, vdm(0xFF01057E, 0)))
+        self.assertEqual(self.svids(True), (3, vdm(0xFF01057E, 0)))
+        self.assertEqual(self.svids(False, nak=True), (3, vdm(0xFF01057E, 0)))
+
+    def dp_modes(self, rev3, nak=False, source=True):
+        cpu = self.cpu(rev3)
+        if source:
+            cpu.iram[0x36] |= 0x01
+        if nak:
+            cpu.iram[0x24] |= 0x20                       # bit 25 pa_vdm_nak_flag
+        cpu.xdata[0x1026:0x102A] = bytes.fromhex('050c0000')
+        self.run_until(cpu, 0x264D, {0x265D})
+        self.assertIsNotNone(cpu.sent)
+        return cpu.sent[6:10]
+
+    def test_dp_mode_vdo(self):
+        self.assertEqual(self.dp_modes(rev3=False), bytes.fromhex('050c0c00'))
+        self.assertEqual(self.dp_modes(rev3=True), bytes.fromhex('050c0000'))
+        self.assertEqual(self.dp_modes(rev3=False, nak=True), bytes.fromhex('050c0000'))
+
+
+    # ------------------------------------------------------------ power / Type-C
+    CHARGER = {  # charger PDOs: (volt 50 mV, current 10 mA)
+        '15V3A': ((100, 300), (180, 300), (300, 300), (400, 300)),
+    }
+    BIT3B = 0x08                                         # in I:27
+
+    def test_offer_is_the_normal_list(self):
+        # source-first changes when the hub offers power, not what: both the
+        # Switch 1 and the Switch 2 dock with the hub's normal PDO list
+        cpu = self.cpu(False)
+        cpu.intercept = {PA_TX_START}
+        cpu.iram[0x2F] = 0x01                            # charger attached
+        cpu.iram[0x40] = 4
+        cpu.iram[0x36] = 0x01
+        cpu.xdata[0x28D1] = 0x01
+        for i, (v, c) in enumerate(self.CHARGER['15V3A']):
+            cpu.xdata[0x2950 + 7 * i:0x2957 + 7 * i] = bytes([0, 0, 0]) + struct.pack('>HH', v, c)
+        self.run_until(cpu, 0x3DD1, set(), max_steps=400000)
+        ndo = (cpu.sent[1] >> 4) & 7
+        pdos = struct.unpack(f'<{ndo}I', cpu.sent[2:2 + 4 * ndo])
+        self.assertEqual([((p >> 10) & 0x3FF, p & 0x3FF) for p in pdos],
+                         [(100, 90), (180, 222), (300, 280), (400, 300)])
+
+    def policy(self, prev, port_b, ready, i44, b3b=False, state=0x16):
+        cpu = self.cpu(False)
+        cpu.iram[0x46], cpu.iram[0x45], cpu.iram[0x44], cpu.iram[0x41] = prev, state, i44, 0x08
+        cpu.iram[0x75] = port_b
+        cpu.iram[0x30] = 0x01 if ready else 0
+        if b3b:
+            cpu.iram[0x27] |= self.BIT3B
+        self.assertEqual(self.run_until(cpu, 0x1E34, {0x1E53}), 0x1E53)
+        return cpu.iram[0x44], cpu.iram[0x45], bool(cpu.iram[0x27] & self.BIT3B)
+
+    def test_port_a_policy(self):
+        cases = (  # prev, port B state, charger ready, I:44, B_3B -> I:44, state, B_3B
+            ('charger ready: source-first', (0x03, 0x05, True, 0x04, True), (0x05, 0x06, True)),
+            ('already waiting as source', (0x06, 0x05, True, 0x05, True), (0x05, 0x16, True)),
+            ('detach left it as sink', (0x03, 0x05, True, 0x05, False), (0x05, 0x06, False)),
+            ('contract not ready: stock', (0x03, 0x05, False, 0x04, False), (0x04, 0x03, True)),
+            ('stock block done once', (0x03, 0x05, False, 0x04, True), (0x04, 0x16, True)),
+            ('charger gone: sink-first', (0x06, 0x03, False, 0x05, True), (0x04, 0x03, False)),
+            ('no charger, stock DRP', (0x03, 0x03, False, 0x04, False), (0x04, 0x16, False)),
+            ('attached: untouched', (0x08, 0x05, True, 0x04, False), (0x04, 0x16, False)),
+        )
+        for name, args, want in cases:
+            with self.subTest(name):
+                self.assertEqual(self.policy(*args), want)
+
+
+if __name__ == '__main__':
+    unittest.main()

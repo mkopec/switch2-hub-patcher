@@ -16,9 +16,14 @@ firmware. Background and the full story: <https://blog.nozomi.space/posts/sw2_do
 | Chip | Patch | Effect |
 |---|---|---|
 | VIA **VL103** (USB-PD controller) | Nintendo SVID, modes and vendor-message replies; the official dock's PD3 identity; 15 V / 2.8 A power offer; version-query replies | Switch 2 enters **TV mode** and docks without the ~3 s pause |
+| VIA **VL103** | Switch 1 dock personality for PD 2.0 partners, modelled on the official dock's firmware: its identity (as power source only), SVIDs, DP pin assignments in the receptacle field, and its Nintendo command set including the firmware-version queries; with a charger, port A starts as power source, like the official dock | Switch 1 **TV mode** in HOS (tested on a Switch 1, system 23.0.1) and under Linux on the Switch 1; the Switch 2 keeps working |
 | Realtek **RTD2142** (DP→HDMI converter) | HDMI AVI InfoFrame marked BT.2020 whenever PQ/HLG HDR metadata is present; refreshed on HDR on/off | **HDR no longer washed out** on the hub's HDMI port |
 
 Not fixed:
+- **Switch 1: connect the hub's charger before the console.** Port A only starts
+  as a power source (like the official dock) once the charger has finished
+  negotiating; without a charger the console powers the hub and gets the generic
+  DisplayPort path (no TV mode).
 - **VRR does not work.** The Switch offers it because the hub now looks like the
   official dock; **turn VRR off** in the Switch settings.
 - **HDR through the hub's DisplayPort port** is still washed out / not offered.
@@ -38,7 +43,7 @@ these exact stock images and refuses anything else:
 
 | Image | Size | Stock SHA-256 | Patched SHA-256 |
 |---|---|---|---|
-| VL103 PD firmware 10.48.3.22 | 32 KiB | `3763c9f3ed64316dc2faeb94dfe14dfb18da4fb1589298740a27979f3737cff3` | `6b5b0eff3e72be89b1b226739face9194f2ec30812b8c1fda5346cae90f4888e` |
+| VL103 PD firmware 10.48.3.22 | 32 KiB | `3763c9f3ed64316dc2faeb94dfe14dfb18da4fb1589298740a27979f3737cff3` | `858e8c8e582a87d6282f220b3ce8877057d11b97b9528a4cb772fb57c15a1c25` |
 | RTD2142 flash | 2 MiB | `17eea7286255892698066e0b46085dcb5a42855f9797f067041c2ee45104d802` | `f242d130c7a0947f75bc673eb6100160c3cdb8e1d2f5cb9d1a5dca5332a742f1` |
 
 If your dump has a different hash, your hub has different firmware and these
