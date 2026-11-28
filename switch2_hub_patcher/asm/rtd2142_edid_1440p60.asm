@@ -48,6 +48,8 @@ ef_go:
     push psw
     mov a,r7
     push acc
+    mov dptr,#0x8000        ; hdmi_fix (bank 7, rtd2142_edid_hdmi.asm) first;
+    lcall 0x0d36            ; bank 7 trampoline: keeps R1-R3, clobbers R0
     mov a,r1
     mov r3,a                ; R2:R3 = buffer address (R3 = low byte)
     mov a,sp

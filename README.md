@@ -21,6 +21,8 @@ firmware. Background and the full story: <https://blog.nozomi.space/posts/sw2_do
 | VIA **VL103** | The 7 W hub reserve stays on every charger PDO, except that 15 V never drops below min(charger, 2.6 A), the Switch 1's minimum in HOS (2.5 A fails; the Switch 2 docks even at 1.8 A); 5 V is the charger's current minus 7 W instead of a fixed 0.9 A; the hub powered by a PD 2.0 console reports the stock identity | Switch 1 and Switch 2 dock in HOS with the **official Switch 1 power supply** (15 V / 2.6 A passes through) |
 | Realtek **RTD2142** (DP→HDMI converter) | HDMI AVI InfoFrame marked BT.2020 whenever PQ/HLG HDR metadata is present; refreshed on HDR on/off | **HDR no longer washed out** on the hub's HDMI port |
 | Realtek **RTD2142** | EDID passed to the console gains 2560×1440 @ 60 Hz when the monitor lists only faster 1440p timings (the monitor maker's own 1440p60 timing, CVT reduced blanking) | The Switch 2 can output **1440p60** on high-refresh monitors (tested: Switch 2 on the DP output with a 3440×1440 240 Hz monitor) |
+| Realtek **RTD2142** | DisplayPort monitors' EDIDs gain the HDMI deep-colour blocks (DC_30bit, HDMI Forum 600 MHz) the console reads HDR support from | The Switch 2 offers **HDR on the DP output** |
+| Realtek **RTD2142** | DP output: while the Switch 2 sends PQ/HLG HDR metadata, the outgoing stream is labelled BT.2020 (colorimetry index 0x0D and a BT.2020 VSC SDP), the DP counterpart of the HDMI AVI fix | **HDR colours correct on the DP output** (tested with a Switch 2 and a PC) |
 
 Not fixed:
 - **Switch 1: connect the hub's charger before the console.** Port A only starts
@@ -29,7 +31,8 @@ Not fixed:
   DisplayPort path (no TV mode).
 - **VRR does not work.** The Switch offers it because the hub now looks like the
   official dock; **turn VRR off** in the Switch settings.
-- **HDR through the hub's DisplayPort port** is still washed out / not offered.
+- **1440p120 HDR is not offered on the DisplayPort output** (HDR at 60 Hz is); use the
+  HDMI output for 120 Hz HDR.
 - On 15 V the console gets at least min(charger, 2.6 A), with less than the usual
   7 W reserve left for the hub; with a 15 V charger under about 3.1 A, keep
   power-hungry USB devices off the hub while docked.
@@ -48,7 +51,7 @@ these exact stock images and refuses anything else:
 | Image | Size | Stock SHA-256 | Patched SHA-256 |
 |---|---|---|---|
 | VL103 PD firmware 10.48.3.22 | 32 KiB | `3763c9f3ed64316dc2faeb94dfe14dfb18da4fb1589298740a27979f3737cff3` | `c58387b0747997e470f99ab7a232f6b1fe02d052d55c3b663655b4aebbf46b93` |
-| RTD2142 flash | 2 MiB | `17eea7286255892698066e0b46085dcb5a42855f9797f067041c2ee45104d802` | `b24a7537f54d5fd092ad8eb97d50eaacd124874b35dfe820781e1b732febf1d3` |
+| RTD2142 flash | 2 MiB | `17eea7286255892698066e0b46085dcb5a42855f9797f067041c2ee45104d802` | `b63076d3dde8e10653d29be1c7eefb2068a5b80d989c546843e41103c038f8b9` |
 
 If your dump has a different hash, your hub has different firmware and these
 patches don't apply. Please don't force them.

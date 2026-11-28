@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""RTD2142: add 2560x1440 @ 60 Hz to the EDID when only faster 1440p is listed.
+"""RTD2142 EDID fixes for the Switch 2: 1440p60, and HDMI deep-colour blocks.
 
 Layered on the HDR AVI image. The converter copies the monitor's EDID into its
 own buffer and serves that to the source (it trims it to the buffer size and
@@ -10,8 +10,13 @@ at 59..61 Hz, the first free CTA DTD slot gets the monitor maker's own 1440p60
 timing (Dell AW3426DWM HDMI EDID: 241.71 MHz, H 48/32/80, V 3/10/28) with the
 faster DTD's image size, and the CTA checksum is recomputed.
 
-Offline only; never touches hardware. Hardware-tested: the Switch 2 offers 1440p
-at 60 and 120 Hz on the hub's DP output (Dell AW3426DWM).
+Before that, hdmi_fix (bank 7) gives a DisplayPort-style EDID (digital, >= 10
+bpc, no HDMI VSDB) an HDMI VSDB with DC_30bit (DC_36bit, DC_Y444 as the base
+block allows) and an HF-VSDB (600 MHz): the Switch 2 takes deep colour, and so
+HDR support, only from the HDMI block (the official dock converts to HDMI).
+
+Offline only; never touches hardware. Hardware-tested on the hub's DP output
+(Dell AW3426DWM): the Switch 2 offers 1440p at 60 and 120 Hz, and HDR.
 """
 import hashlib
 
@@ -29,6 +34,7 @@ OVERLAYS = (
     # (bank, asm name, regions, entry points)
     (5, 'rtd2142_edid_1440p60', ((0xFD80, 0xFFF0),), (0xFD80, EDID_FIX)),
     (2, 'rtd2142_edid_bank2', ((0xFF00, 0xFF10),), (0xFF00,)),
+    (7, 'rtd2142_edid_hdmi', ((0x8000, 0x8200),), (0x8000,)),
 )
 
 

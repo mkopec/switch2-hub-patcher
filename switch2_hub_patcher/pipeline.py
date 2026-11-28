@@ -8,7 +8,7 @@ written in that case.
 import hashlib
 
 from . import (build_target_candidate, patch_identity_pd3, patch_identity_vid,
-               patch_partner_identity, patch_power_15v, patch_power_identity, patch_query02, patch_rtd2142_edid,
+               patch_partner_identity, patch_power_15v, patch_power_identity, patch_query02, patch_rtd2142_dptx_bt2020, patch_rtd2142_edid,
                patch_rtd2142_hdr_avi,
                patch_switch1, patch_switch1_power, patch_versions)
 
@@ -46,7 +46,10 @@ RTD2142_STEPS = (
      'f242d130c7a0947f75bc673eb6100160c3cdb8e1d2f5cb9d1a5dca5332a742f1'),
     ('EDID: add 2560x1440 @ 60 Hz when only faster 1440p timings are listed',
      patch_rtd2142_edid.build,
-     'b24a7537f54d5fd092ad8eb97d50eaacd124874b35dfe820781e1b732febf1d3'),
+     'c398eab4a7d12ea3df061db11277472b7cd7dc8322d87c631d3b575388acd17e'),
+    ('DP output: BT.2020 colorimetry when PQ/HLG HDR metadata is present',
+     patch_rtd2142_dptx_bt2020.build,
+     'b63076d3dde8e10653d29be1c7eefb2068a5b80d989c546843e41103c038f8b9'),
 )
 
 
