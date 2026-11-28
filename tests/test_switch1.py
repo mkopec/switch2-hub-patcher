@@ -179,8 +179,7 @@ class PersonalityTests(unittest.TestCase):
             (False, True, 0x057E, bytes.fromhex('7e05006c 00000000 01000320')),  # Switch 1 dock
             (False, True, 0x05AC, bytes.fromhex('7e05006c 00000000 01000320')),  # PD 2.0: never
             (False, True, None, bytes.fromhex('7e05006c 00000000 01000320')),    # asked, step 8
-            (False, False, 0x057E, bytes.fromhex('7e05006c') + stock[0x6861:0x6865] +
-             stock[0x100B:0x100D] + stock[0x1009:0x100B]),                         # Nintendo VID only
+            (False, False, 0x057E, None),          # PD 2.0 powered by the console: stock
         )
         for rev3, source, vid, want in cases:
             with self.subTest(rev3=rev3, source=source, partner=vid):
@@ -313,22 +312,42 @@ class PersonalityTests(unittest.TestCase):
     }
     BIT3B = 0x08                                         # in I:27
 
-    def test_offer_is_the_normal_list(self):
-        # source-first changes when the hub offers power, not what: both the
-        # Switch 1 and the Switch 2 dock with the hub's normal PDO list
+    def offer(self, charger):
+        """Source_Capabilities sent to the console for these charger PDOs, as
+        (volt 50 mV, current 10 mA)."""
         cpu = self.cpu(False)
         cpu.intercept = {PA_TX_START}
         cpu.iram[0x2F] = 0x01                            # charger attached
-        cpu.iram[0x40] = 4
+        cpu.iram[0x40] = len(charger)
         cpu.iram[0x36] = 0x01
         cpu.xdata[0x28D1] = 0x01
-        for i, (v, c) in enumerate(self.CHARGER['15V3A']):
+        for i, (v, c) in enumerate(charger):
             cpu.xdata[0x2950 + 7 * i:0x2957 + 7 * i] = bytes([0, 0, 0]) + struct.pack('>HH', v, c)
         self.run_until(cpu, 0x3DD1, set(), max_steps=400000)
         ndo = (cpu.sent[1] >> 4) & 7
         pdos = struct.unpack(f'<{ndo}I', cpu.sent[2:2 + 4 * ndo])
-        self.assertEqual([((p >> 10) & 0x3FF, p & 0x3FF) for p in pdos],
-                         [(100, 90), (180, 222), (300, 280), (400, 300)])
+        return [((p >> 10) & 0x3FF, p & 0x3FF) for p in pdos]
+
+    def test_offer_is_the_normal_list(self):
+        # source-first changes when the hub offers power, not what: both the
+        # Switch 1 and the Switch 2 dock with the hub's normal PDO list
+        # (5 V: 3.00 A - 7 W = 1.60 A; 15 V / 3.00 A: floor 2.60 A)
+        self.assertEqual(self.offer(self.CHARGER['15V3A']),
+                         [(100, 160), (180, 222), (300, 260), (400, 300)])
+
+    def test_offer_15v_floor(self):
+        # 7 W reserve, but a fixed 15 V PDO keeps at least min(charger, 2.60 A):
+        # the Switch 1 needs 2.60 A offered (2.50 A failed in HOS); the
+        # Switch 2 docks even at 1.80 A. Official Switch 1 adapter:
+        # 5 V / 1.5 A + 15 V / 2.6 A
+        for cur, want in ((260, 260), (150, 150), (180, 180), (250, 250), (280, 260),
+                          (300, 260), (306, 260), (307, 260), (308, 261), (400, 353),
+                          (500, 453)):
+            with self.subTest(current=cur):
+                self.assertEqual(self.offer(((100, 150), (300, cur))), [(100, 10), (300, want)])
+        self.assertEqual(self.offer(((100, 300), (180, 260))), [(100, 160), (180, 182)])  # 9 V: 7 W
+        self.assertEqual(self.offer(((100, 300), (400, 300))), [(100, 160), (400, 300)])  # 20 V/60 W: stock 0
+        self.assertEqual(self.offer(((100, 300), (400, 325))), [(100, 160), (400, 290)])  # 20 V/65 W: 7 W
 
     def policy(self, prev, port_b, ready, i44, b3b=False, state=0x16):
         cpu = self.cpu(False)

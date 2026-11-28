@@ -15,9 +15,10 @@ firmware. Background and the full story: <https://blog.nozomi.space/posts/sw2_do
 
 | Chip | Patch | Effect |
 |---|---|---|
-| VIA **VL103** (USB-PD controller) | Nintendo SVID, modes and vendor-message replies; the official dock's PD3 identity; 15 V / 2.8 A power offer; version-query replies | Switch 2 enters **TV mode** and docks without the ~3 s pause |
+| VIA **VL103** (USB-PD controller) | Nintendo SVID, modes and vendor-message replies; the official dock's PD3 identity; 15 V power offer (2.8 A; 2.6 A after the last step); version-query replies | Switch 2 enters **TV mode** and docks without the ~3 s pause |
 | VIA **VL103** | Switch 1 dock personality for PD 2.0 partners, modelled on the official dock's firmware: its identity (as power source only), SVIDs, DP pin assignments in the receptacle field, and its Nintendo command set including the firmware-version queries; with a charger, port A starts as power source, like the official dock | Switch 1 **TV mode** in HOS (tested on a Switch 1, system 23.0.1) and under Linux on the Switch 1; the Switch 2 keeps working |
-| VIA **VL103** | The hub asks a PD 3.0 device for its identity first: only a Nintendo console (VID 057E) gets the Switch 2 dock identity; other PD 3.0 devices see the stock VIA one (VID 2109, PID 0103). PD 2.0 devices are not asked and keep the Nintendo identity (the Switch 1 can't be asked reliably before it asks the hub) | Phones, laptops and other docks see the hub as what it is (not yet tested on hardware) |
+| VIA **VL103** | The hub asks a PD 3.0 device for its identity first: only a Nintendo console (VID 057E) gets the Switch 2 dock identity; other PD 3.0 devices see the stock VIA one (VID 2109, PID 0103). PD 2.0 devices are not asked and keep the Nintendo identity (the Switch 1 can't be asked reliably before it asks the hub) | Phones, laptops and other docks see the hub as what it is (tested: Switch 1 in HOS and Linux, Switch 2) |
+| VIA **VL103** | The 7 W hub reserve stays on every charger PDO, except that 15 V never drops below min(charger, 2.6 A), the Switch 1's minimum in HOS (2.5 A fails; the Switch 2 docks even at 1.8 A); 5 V is the charger's current minus 7 W instead of a fixed 0.9 A; the hub powered by a PD 2.0 console reports the stock identity | Switch 1 and Switch 2 dock in HOS with the **official Switch 1 power supply** (15 V / 2.6 A passes through) |
 | Realtek **RTD2142** (DP→HDMI converter) | HDMI AVI InfoFrame marked BT.2020 whenever PQ/HLG HDR metadata is present; refreshed on HDR on/off | **HDR no longer washed out** on the hub's HDMI port |
 
 Not fixed:
@@ -28,7 +29,8 @@ Not fixed:
 - **VRR does not work.** The Switch offers it because the hub now looks like the
   official dock; **turn VRR off** in the Switch settings.
 - **HDR through the hub's DisplayPort port** is still washed out / not offered.
-- The power patch lowers the hub's own power reserve from 7 W to 3 W. Keep
+- On 15 V the console gets at least min(charger, 2.6 A), with less than the usual
+  7 W reserve left for the hub; with a 15 V charger under about 3.1 A, keep
   power-hungry USB devices off the hub while docked.
 
 The replies to Nintendo's version queries are copied from the official dock; they
@@ -44,7 +46,7 @@ these exact stock images and refuses anything else:
 
 | Image | Size | Stock SHA-256 | Patched SHA-256 |
 |---|---|---|---|
-| VL103 PD firmware 10.48.3.22 | 32 KiB | `3763c9f3ed64316dc2faeb94dfe14dfb18da4fb1589298740a27979f3737cff3` | `ed8ff56cdc6eafcf4e32fdd2e5371dfe8ba47317f2564dae3ae8eea1f4205c40` |
+| VL103 PD firmware 10.48.3.22 | 32 KiB | `3763c9f3ed64316dc2faeb94dfe14dfb18da4fb1589298740a27979f3737cff3` | `c58387b0747997e470f99ab7a232f6b1fe02d052d55c3b663655b4aebbf46b93` |
 | RTD2142 flash | 2 MiB | `17eea7286255892698066e0b46085dcb5a42855f9797f067041c2ee45104d802` | `f242d130c7a0947f75bc673eb6100160c3cdb8e1d2f5cb9d1a5dca5332a742f1` |
 
 If your dump has a different hash, your hub has different firmware and these

@@ -11,7 +11,8 @@ PD 2.0 partners are not asked and keep step 8's identity (VID 057E; as source
 the Switch 1 dock): the Switch 1 swaps data roles right after PS_RDY, and
 asking it left the hub unanswered on hardware.
 
-Offline only; never talks to a device. Not yet validated on hardware.
+Offline only; never talks to a device. Hardware-tested: Switch 1 TV mode in
+HOS and Linux (third-party charger), Switch 2 docking.
 """
 import hashlib
 
@@ -79,6 +80,6 @@ def build_candidate(base):
         'source_sha256': sha((ASM / 'partner_identity.asm').read_bytes()),
         'crc16_usb': f'0x{stored:04X}', 'overlay_bytes': len(code),
         'hooks': [{'offset': at, 'old': old.hex(), 'new': new.hex()} for at, old, new in HOOKS],
-        'hardware_validated': False,
+        'hardware_validated': 'Switch 1 TV mode (HOS, Linux) and Switch 2 docking',
         'changes': [{'offset': i, 'old': base[i], 'new': image[i]} for i in changed],
     }

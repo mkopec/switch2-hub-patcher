@@ -8,7 +8,7 @@ written in that case.
 import hashlib
 
 from . import (build_target_candidate, patch_identity_pd3, patch_identity_vid,
-               patch_partner_identity, patch_power_15v, patch_query02, patch_rtd2142_hdr_avi,
+               patch_partner_identity, patch_power_15v, patch_power_identity, patch_query02, patch_rtd2142_hdr_avi,
                patch_switch1, patch_switch1_power, patch_versions)
 
 VL103_STOCK = '3763c9f3ed64316dc2faeb94dfe14dfb18da4fb1589298740a27979f3737cff3'
@@ -35,6 +35,9 @@ VL103_STEPS = (
      '858e8c8e582a87d6282f220b3ce8877057d11b97b9528a4cb772fb57c15a1c25'),
     ('identity: Nintendo only for Nintendo partners (hub asks first)', patch_partner_identity.build_candidate,
      'ed8ff56cdc6eafcf4e32fdd2e5371dfe8ba47317f2564dae3ae8eea1f4205c40'),
+    ('power: 7 W reserve, 15 V at least min(charger, 2.6 A), 5 V minus 7 W; console-powered identity stock',
+     patch_power_identity.build_candidate,
+     'c58387b0747997e470f99ab7a232f6b1fe02d052d55c3b663655b4aebbf46b93'),
 )
 RTD2142_STEPS = (
     ('HDMI AVI InfoFrame: BT.2020 when PQ/HLG HDR metadata is present',
