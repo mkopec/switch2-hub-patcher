@@ -62,10 +62,10 @@ patches don't apply. Please don't force them.
 - [SDCC](https://sdcc.sourceforge.net/) (`sdas8051`, `sdld`) to assemble the patches
 - [fwupd](https://github.com/fwupd/fwupd) with the `vli` plugin, plus the quirk in
   `contrib/via-vl817-vl103.quirk` (binds this hub's generic VIA USB IDs)
-- [flashrom](https://flashrom.org) with the `realtek_mst_i2c_spi` programmer and
-  XT25F16B support (`contrib/flashrom-xt25f16b.patch` if your flashrom lacks it)
-- An AMD/Intel GPU whose DisplayPort AUX shows up as `/dev/i2c-*` for the RTD2142
-  step (connect the hub to the PC like a monitor hub)
+- For the RTD2142: an AMD/Intel GPU whose DisplayPort AUX shows up as `/dev/i2c-*`
+  (connect the hub to the PC like a monitor hub) and read/write access to that
+  device (`i2c` group or the desktop's seat ACL). `contrib/rtkisp.py` does the
+  flashing, no flashrom needed (see the note below)
 
 ```sh
 pip install .            # or run in place: python3 -m switch2_hub_patcher ...
@@ -92,33 +92,63 @@ cmp vl103-patched.bin vl103-readback.bin
 
 Unplug and replug the hub (power cycle) afterwards.
 
-### 2. RTD2142 (HDR colours)
+### 2. RTD2142 (HDR colours, 1440p60, DP output)
 
-Connect the hub's USB-C cable to the PC, with a monitor on the hub. Find the AUX
-I²C bus of that connector and make sure it's the Realtek branch device:
+Connect the hub's USB-C cable to the PC, with a monitor on one of the hub's outputs.
+Find the AUX I²C bus of the connector that shows the monitor, and make sure it's
+the Realtek branch device:
 
 ```sh
-ls -d /sys/class/drm/card*-DP-*/i2c-*                      # e.g. .../card1-DP-1/i2c-7
-sudo dd if=/dev/drm_dp_aux0 bs=1 skip=$((0x500)) count=3 status=none | xxd -p   # 00e04c
+for c in /sys/class/drm/card*-DP-*; do echo "$c $(cat $c/status) $(ls $c | grep -E '^(i2c|drm_dp_aux)' | tr '\n' ' ')"; done
+sudo dd if=/dev/drm_dp_aux3 bs=1 skip=$((0x500)) count=3 status=none | xxd -p   # 00e04c (use that connector's aux)
 ```
 
-Then (replace `bus=7`):
+Then, with that connector's I²C bus (here 17):
 
 ```sh
-P=realtek_mst_i2c_spi:bus=7,allow_brick=yes,reset_mcu=1
-sudo flashrom -p $P -r rtd2142-stock.bin
-sudo flashrom -p $P -r rtd2142-stock-2.bin && cmp rtd2142-stock.bin rtd2142-stock-2.bin
+contrib/rtkisp.py 17 read rtd2142-stock.bin
+contrib/rtkisp.py 17 read rtd2142-stock-2.bin && cmp rtd2142-stock.bin rtd2142-stock-2.bin
 switch2-hub-patcher rtd2142 rtd2142-stock.bin rtd2142-patched.bin
-sudo flashrom -p $P -w rtd2142-patched.bin
+contrib/rtkisp.py 17 write rtd2142-patched.bin
 ```
 
-`allow_brick=yes` is required by flashrom for all I²C programmers; it confirms that
-you checked the bus. A SOIC-8 clip and an SPI programmer are a good safety net.
+`rtkisp.py` puts the chip in its ISP (flashing) mode, which halts its firmware: the
+monitor stays dark until you unplug and replug the hub. Do that after the reads and
+after the write. The write rewrites only the 4 KiB sectors that differ and reads
+each one back; it ends with "all sectors verified". If it reports failed sectors,
+don't unplug the hub: the chip stays in ISP mode while it has power, so just run the
+same command again.
+
+**Why not flashrom.** flashrom's `realtek_mst_i2c_spi` programmer sends each 128-byte
+page as one I²C write over DP AUX. On this hub some of those writes fail with
+`EPROTO` depending on their data, flashrom aborts in the middle of a block, and the
+chip's page buffer is left with a misaligned write pointer, so every later attempt
+fails at the same place and the converter no longer boots. `rtkisp.py` uses the same
+ISP protocol (and the same write-protect handling) but fills the buffer in 8-byte
+writes, realigns the pointer before each sector and verifies everything. If you
+still use flashrom (it needs `contrib/flashrom-xt25f16b.patch` for this flash chip),
+pass `reset_mcu=0` so a failed write leaves the chip reachable.
+
+**If the converter stops answering** after an interrupted write (the DP connector
+stays disconnected): keep a monitor on the hub, start
+
+```sh
+until contrib/rtkisp.py 17 probe 2>/dev/null; do sleep 0.02; done
+```
+
+and replug the hub a few times. The chip usually answers briefly at power-up before
+the broken firmware hangs, and `probe` then holds it in ISP mode. Then
+write a known-good image (your stock dump or a patched one) with `rtkisp.py`. A
+SOIC-8 clip and an SPI programmer are the last resort.
+
+**Looking at the live state.** `contrib/rtkpeek.py 17` reads the converter's working
+state through its firmware debug interface (I²C 0x35) without stopping it, by
+default the DP output's colour and HDR registers. It only reads.
 
 ### Restoring
 
 Write your own stock dumps back the same way (`install-blob vl103-stock.bin …`,
-`flashrom … -w rtd2142-stock.bin`).
+`contrib/rtkisp.py <bus> write rtd2142-stock.bin`).
 
 ### Checking files
 
