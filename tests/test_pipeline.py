@@ -26,7 +26,7 @@ class OfflineTests(unittest.TestCase):
     def test_asm_sources_present(self):
         asm = Path(pipeline.__file__).parent / 'asm'
         for name in ('target_responder', 'power_15v', 'identity_pd3', 'query02', 'versions',
-                     'rtd2142_hdr_avi'):
+                     'rtd2142_hdr_avi', 'rtd2142_edid_1440p60', 'rtd2142_edid_bank2'):
             self.assertTrue((asm / f'{name}.asm').is_file(), name)
 
 

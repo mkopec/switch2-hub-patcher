@@ -8,7 +8,8 @@ written in that case.
 import hashlib
 
 from . import (build_target_candidate, patch_identity_pd3, patch_identity_vid,
-               patch_partner_identity, patch_power_15v, patch_power_identity, patch_query02, patch_rtd2142_hdr_avi,
+               patch_partner_identity, patch_power_15v, patch_power_identity, patch_query02, patch_rtd2142_edid,
+               patch_rtd2142_hdr_avi,
                patch_switch1, patch_switch1_power, patch_versions)
 
 VL103_STOCK = '3763c9f3ed64316dc2faeb94dfe14dfb18da4fb1589298740a27979f3737cff3'
@@ -43,6 +44,9 @@ RTD2142_STEPS = (
     ('HDMI AVI InfoFrame: BT.2020 when PQ/HLG HDR metadata is present',
      lambda image: patch_rtd2142_hdr_avi.build(image),
      'f242d130c7a0947f75bc673eb6100160c3cdb8e1d2f5cb9d1a5dca5332a742f1'),
+    ('EDID: add 2560x1440 @ 60 Hz when only faster 1440p timings are listed',
+     patch_rtd2142_edid.build,
+     'b24a7537f54d5fd092ad8eb97d50eaacd124874b35dfe820781e1b732febf1d3'),
 )
 
 
