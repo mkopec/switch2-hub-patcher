@@ -1,52 +1,94 @@
 # switch2-hub-patcher
 
-Offline patcher that turns one specific USB-C hub, the **Cable Matters 201031-BLK**,
-into a working **Nintendo Switch 2 dock**: TV mode, faster docking and correct **HDR colours** on the HDMI port.
+Offline patcher that turns one specific USB-C hub, the **Cable Matters 201431-BLK**,
+into a working **Nintendo Switch 2 and Switch 1 dock**: TV mode on both consoles, faster
+docking, correct **HDR colours** on the HDMI and DisplayPort outputs, and 1440p60 on
+high-refresh monitors.
 
 It takes firmware dumps **you made from your own hub**, applies small hash-checked
 patches and writes new images. It never talks to hardware and contains no vendor
 firmware. Background and the full story: <https://blog.nozomi.space/posts/sw2_dock/>.
 
 > **Warning.** Flashing modified firmware can brick the hub. This was tested on one
-> hub, with one firmware version of each chip and the Switch 2 system software of
-> November 2026. You use it at your own risk.
+> hub, with one firmware version of each chip, and with a Switch 1 and a Switch 2
+> both on system 23.0.1. You use it at your own risk.
 
 ## What it does
 
-| Chip | Patch | Effect |
-|---|---|---|
-| VIA **VL103** (USB-PD controller) | Nintendo SVID, modes and vendor-message replies; the official dock's PD3 identity; 15 V power offer (2.8 A; 2.6 A after the last step); version-query replies | Switch 2 enters **TV mode** and docks without the ~3 s pause |
-| VIA **VL103** | Switch 1 dock personality for PD 2.0 partners, modelled on the official dock's firmware: its identity (as power source only), SVIDs, DP pin assignments in the receptacle field, and its Nintendo command set including the firmware-version queries; with a charger, port A starts as power source, like the official dock | Switch 1 **TV mode** in HOS (tested on a Switch 1, system 23.0.1) and under Linux on the Switch 1; the Switch 2 keeps working |
-| VIA **VL103** | The hub asks a PD 3.0 device for its identity first: only a Nintendo console (VID 057E) gets the Switch 2 dock identity; other PD 3.0 devices see the stock VIA one (VID 2109, PID 0103). PD 2.0 devices are not asked and keep the Nintendo identity (the Switch 1 can't be asked reliably before it asks the hub) | Phones, laptops and other docks see the hub as what it is (tested: Switch 1 in HOS and Linux, Switch 2) |
-| VIA **VL103** | The 7 W hub reserve stays on every charger PDO, except that 15 V never drops below min(charger, 2.6 A), the Switch 1's minimum in HOS (2.5 A fails; the Switch 2 docks even at 1.8 A); 5 V is the charger's current minus 7 W instead of a fixed 0.9 A; the hub powered by a PD 2.0 console reports the stock identity | Switch 1 and Switch 2 dock in HOS with the **official Switch 1 power supply** (15 V / 2.6 A passes through) |
-| Realtek **RTD2142** (DP→HDMI converter) | HDMI AVI InfoFrame marked BT.2020 whenever PQ/HLG HDR metadata is present; refreshed on HDR on/off | **HDR no longer washed out** on the hub's HDMI port |
-| Realtek **RTD2142** | EDID passed to the console gains 2560×1440 @ 60 Hz when the monitor lists only faster 1440p timings (the monitor maker's own 1440p60 timing, CVT reduced blanking) | The Switch 2 can output **1440p60** on high-refresh monitors (tested: Switch 2 on the DP output with a 3440×1440 240 Hz monitor) |
-| Realtek **RTD2142** | DisplayPort monitors' EDIDs gain the HDMI deep-colour blocks (DC_30bit, HDMI Forum 600 MHz) the console reads HDR support from | The Switch 2 offers **HDR on the DP output** |
-| Realtek **RTD2142** | DP output: while the Switch 2 sends PQ/HLG HDR metadata, the outgoing stream is labelled BT.2020 (colorimetry index 0x0D and a BT.2020 VSC SDP), the DP counterpart of the HDMI AVI fix | **HDR colours correct on the DP output** (tested with a Switch 2 and a PC) |
+### VIA VL103 (USB-PD controller)
 
-Not fixed:
-- **Switch 1: connect the hub's charger before the console.** Port A only starts
-  as a power source (like the official dock) once the charger has finished
-  negotiating; without a charger the console powers the hub and gets the generic
-  DisplayPort path (no TV mode).
-- **VRR does not work.** The Switch offers it because the hub now looks like the
-  official dock; **turn VRR off** in the Switch settings.
-- **1440p120 HDR is not offered on the DisplayPort output** (HDR at 60 Hz is); use the
-  HDMI output for 120 Hz HDR.
-- On 15 V the console gets at least min(charger, 2.6 A), with less than the usual
-  7 W reserve left for the hub; with a 15 V charger under about 3.1 A, keep
-  power-hungry USB devices off the hub while docked.
+| Patch | Effect |
+|---|---|
+| Nintendo SVID, modes and vendor-message replies; the official Switch 2 dock's PD 3.0 identity; replies to Nintendo's version queries | Switch 2 enters **TV mode** and docks without the ~3 s pause |
+| Switch 1 dock personality for PD 2.0 partners, modelled on the official dock's firmware: its identity (as power source only), SVIDs, DP pin assignments in the receptacle field, and its Nintendo command set including the firmware-version queries. With a charger, port A starts as power source, like the official dock | Switch 1 **TV mode** in HOS and under Linux on the Switch 1; the Switch 2 keeps working |
+| The hub asks a PD 3.0 device for its identity first: only a Nintendo console (VID 057E) gets the Switch 2 dock identity; other PD 3.0 devices see the stock VIA identity (VID 2109, PID 0103). PD 2.0 devices are not asked: with a charger they get the Switch 1 dock identity (the Switch 1 can't be asked before it asks the hub); powered by a PD 2.0 device, the hub reports the stock identity | Phones, laptops and other docks see the hub as what it is |
+| Power offer: the stock 7 W hub reserve stays on every charger PDO, except that 15 V never drops below min(charger current, 2.6 A); 5 V is the charger's current minus 7 W instead of a fixed 0.9 A | Switch 1 and Switch 2 dock in HOS with the **official Switch 1 power supply** (15 V / 2.6 A passes through) |
 
-The replies to Nintendo's version queries are copied from the official dock; they
-are not versions of anything in this hub, and no feature behind those commands is
+### Realtek RTD2142 (DisplayPort → HDMI/DP/VGA converter)
+
+| Patch | Effect |
+|---|---|
+| HDMI output: AVI InfoFrame marked BT.2020 whenever PQ/HLG HDR metadata is present, refreshed on HDR on/off | **HDR colours correct on HDMI** |
+| DP output: while PQ/HLG HDR metadata is present, the outgoing stream is labelled BT.2020 (the converter's colorimetry index reads as BT.2020 and its VSC SDP carries BT.2020) | **HDR colours correct on DP** |
+| EDID passed to the console: DisplayPort-style EDIDs (digital, ≥ 10 bpc, no HDMI block) gain the HDMI deep-colour blocks (HDMI VSDB with DC_30bit, HDMI Forum VSDB at 600 MHz) | The Switch 2 **offers HDR on the DP output** |
+| EDID passed to the console: when the monitor lists 2560×1440 only above 60 Hz, a 2560×1440 @ 60 Hz timing is added (the monitor maker's own, CVT reduced blanking) | The Switch 2 offers **1440p60** on high-refresh monitors |
+
+Both EDID changes are rules, not a fixed EDID: monitors that already declare HDMI deep
+colour or 1440p60 are left alone. A Linux PC on the DP output works normally with the
+extra HDMI blocks (including its own HDR).
+
+The replies to Nintendo's version queries are copied from the official docks; they are
+not versions of anything in this hub, and no feature behind those commands is
 implemented. Unknown commands still get the stock firmware's "Not supported" reply.
+
+Tested on hardware: Switch 2 TV mode, HDR (HDMI and DP), 1440p60/120; Switch 1 TV mode
+in HOS and Linux, with a 15 V / 3 A charger and with the official Switch 1 power supply;
+a Linux PC on the HDMI and DP outputs, including HDR on DP. The VGA output was not
+tested with the patched firmware.
+
+## Limits and findings
+
+- **Switch 1: connect the hub's charger before the console.** Port A only starts as a
+  power source (like the official dock) once the charger has finished negotiating;
+  without a charger the console powers the hub and gets the generic DisplayPort path
+  (no TV mode).
+- **Power the consoles need at 15 V, as offered by the hub:** the Switch 1 needs at
+  least **2.6 A** (2.5 A gives "use the official charger"); the Switch 2 docks even at
+  1.8 A. Below 2.6 A the hub passes the charger's own 15 V current through unreduced.
+- **The Nintendo identity is required.** With the stock VIA identity (VID 2109,
+  PID 0103) neither console tries to dock, which is why the hub asks PD 3.0 devices for
+  their identity first instead of reporting a Nintendo dock to everyone.
+- **VRR does not work.** The Switch offers it because the hub looks like the official
+  dock; **turn VRR off** in the Switch settings.
+- **1440p120 HDR is 8-bit on HDMI and not offered on DP.** The cable's four high-speed
+  pairs are fixed on the board: two DisplayPort lanes to the RTD2142, two USB 3 pairs to
+  the VL817 (there is no lane switch). The console-to-converter link is therefore
+  HBR3 × 2, 12.96 Gbit/s. 1440p120 at 10 bits per colour needs 14.5 Gbit/s (even the
+  active pixels alone need 13.3), so only 8 bits fit. Over HDMI the console sends 8-bit
+  HDR at 120 Hz; over DP it offers HDR only at 60 Hz (10-bit). The difference is most
+  likely the downstream port type in the converter's DPCD (HDMI with a 600 MHz limit on
+  the HDMI output, DisplayPort on the DP output): changing the EDID's declared bit depth
+  made no difference, and the official dock's HDMI output also offers 120 Hz HDR. Use
+  HDMI for 120 Hz HDR, or DP at 60 Hz for 10-bit HDR. Four-lane DisplayPort (USB-C pin
+  assignment C) was tested: sources use it, but the converter still gets two lanes and
+  USB 3 and Ethernet stop working, so the hub stays on pin assignment D.
+- **The converter trims the EDID to 256 bytes.** A monitor's DisplayID extension (for
+  example 1440p240 timings) never reaches the console. Nothing the hub's two lanes could
+  carry is lost.
+- **The hub's Ethernet doesn't work in HOS on either console.** It works under Linux,
+  also on the Switch 1, and ASIX AX88179 USB adapters on the hub's USB ports work in HOS,
+  so the hub's USB path is fine. Its RTL8153 is the original revision (8153A, USB
+  bcdDevice 30.00, the `rtl8153a-4` patch under Linux), while the official Switch 2 dock
+  uses an RTL8153B; most likely the consoles' driver only supports the 8153B. Not
+  confirmed with an external RTL8153A adapter. The hub firmware has no say in this: the
+  Ethernet chip carries its own identity and the VL817 hub can't configure it.
 
 ## Supported hardware
 
-**Cable Matters 201031-BLK** USB-C multiport adapter with HDMI, DisplayPort and VGA
-(VIA VL817 hub + VL103 PD controller, Realtek RTD2142, XTX XT25F16B flash). Other
-models, even from Cable Matters, may use different chips or firmware. The patcher only accepts
-these exact stock images and refuses anything else:
+**Cable Matters 201431-BLK** USB-C multiport adapter with HDMI, DisplayPort and VGA
+(VIA VL817 hub + VL103 PD controller, Realtek RTD2142, XTX XT25F16B flash, Realtek
+RTL8153 Ethernet). Other models, even from Cable Matters, may use different chips or
+firmware. The patcher only accepts these exact stock images and refuses anything else:
 
 | Image | Size | Stock SHA-256 | Patched SHA-256 |
 |---|---|---|---|
@@ -75,7 +117,7 @@ pip install .            # or run in place: python3 -m switch2_hub_patcher ...
 
 Keep every dump: they are your way back.
 
-### 1. VL103 (TV mode)
+### 1. VL103 (TV mode, Switch 1, power)
 
 ```sh
 sudo cp contrib/via-vl817-vl103.quirk /var/lib/fwupd/quirks.d/
@@ -90,7 +132,13 @@ sudo fwupdtool --plugins vli firmware-dump vl103-readback.bin <VL103-device-id>
 cmp vl103-patched.bin vl103-readback.bin
 ```
 
-Unplug and replug the hub (power cycle) afterwards.
+Unplug and replug the hub (power cycle) afterwards. The VL103's device ID changes
+with the USB port; look it up again if fwupdtool can't find it.
+
+fwupd reaches the VL103 through the VL817's USB 3 hub. If the hub's USB 3 side is
+missing (for example after experimenting with DisplayPort pin assignment C), connect
+the hub through a USB-A port with a USB-C-to-A adapter: USB-A never enters DisplayPort
+mode, so USB 3 comes back and the VL103 can be flashed.
 
 ### 2. RTD2142 (HDR colours, 1440p60, DP output)
 
@@ -160,9 +208,16 @@ switch2-hub-patcher identify *.bin
 
 Each patch is 8051 assembly (`switch2_hub_patcher/asm/`) plus a Python builder that
 checks the exact input hash, the original bytes at every hook and that the patch
-space is erased, then fixes the VL103 CRC-16. The VL103 patch is applied as six
-consecutive steps, the same ones tested on hardware; every intermediate and final
-image must match the recorded hash, so a different SDCC output is caught.
+space is erased, then fixes the VL103 CRC-16. The VL103 patch is applied as ten
+consecutive steps and the RTD2142 patch as three, the same ones tested on hardware;
+every intermediate and final image must match the recorded hash, so a different SDCC
+output is caught. Later steps can refine earlier ones: VL103 step 2 lowered the hub's
+15 V reserve to 3 W, and step 10 replaces that with the 2.6 A floor described above.
+
+`reverse/` holds the 8051 emulator the tests run the patched code in. The RTD2142 register roles
+come from the Realtek RTD2172 tool database, via the research notes of
+[doublegate/switch2-hub-patcher](https://github.com/doublegate/switch2-hub-patcher),
+checked against this firmware and live on the hardware.
 
 ```sh
 python3 -m unittest discover -s tests
