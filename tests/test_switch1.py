@@ -61,7 +61,7 @@ class PersonalityTests(unittest.TestCase):
             cpu.step()
         self.fail(f'no stop after {max_steps} steps (pc {cpu.pc:04X})')
 
-    def router(self, message, rev3, entered=True):
+    def router(self, message, rev3, entered=True, setup=None):
         """Feed one received SOP VDM to the Src_Ready responder. Returns
         (reply bytes from 1020 or None, cpu)."""
         cpu = self.cpu(rev3)
@@ -74,6 +74,8 @@ class PersonalityTests(unittest.TestCase):
             cpu.iram[0x28] |= 0x20                       # bit 45: mode entered
         cpu.xdata[0x28D1] = 0x01                         # transmitter idle
         cpu.xdata[0x28D3:0x28D3 + len(message)] = message
+        if setup:
+            setup(cpu)
         pc = self.run_until(cpu, 0x7000, {FALLBACK})
         if pc == FALLBACK:
             self.assertIsNone(cpu.sent)
@@ -381,6 +383,59 @@ class PersonalityTests(unittest.TestCase):
                 cpu.iram[0x28] |= 0xE0                        # bits 45, 46, 47
                 self.assertEqual(self.run_until(cpu, entry, {stop}), stop)
                 self.assertEqual(cpu.iram[0x28] & 0xE0, 0)
+
+    # ------------------------------------------------------------ Switch 2 sleep / wake
+    SLEEP_LOW, POLL_CNT = 0x2BE0, 0x2BE1
+
+    def switch2(self, cmd, *args, dp_state=0x9A, sleep_low=0, polls=0):
+        def setup(cpu):
+            cpu.xdata[self.DP_STATE], cpu.xdata[self.DP_STATE2] = dp_state, 0x01
+            cpu.xdata[self.HPD_CODE] = cpu.xdata[self.HPD_PREV] = 0x02
+            cpu.xdata[self.SLEEP_LOW], cpu.xdata[self.POLL_CNT] = sleep_low, polls
+        sent, cpu = self.router(vdm(0x057E0001, cmd, *args), rev3=True, setup=setup)
+        self.assertEqual(sent[2:10], vdm(0x057E0041, cmd))      # echo reply as before
+        return cpu
+
+    def test_switch2_sleep_reports_hpd_low(self):
+        cpu = self.switch2(0x23, 1, polls=2)
+        self.assertEqual(cpu.xdata[self.DP_STATE], 0x1A)
+        self.assertEqual(cpu.xdata[self.DP_STATE2], 0x00)
+        self.assertEqual((cpu.xdata[self.HPD_CODE], cpu.xdata[self.HPD_PREV]), (1, 1))
+        self.assertTrue(self.bit(cpu, 0x1C))
+        self.assertEqual((cpu.xdata[self.SLEEP_LOW], cpu.xdata[self.POLL_CNT]), (1, 0))
+        cpu = self.switch2(0x23, 1, dp_state=0x1A)              # HPD already low
+        self.assertFalse(self.bit(cpu, 0x1C))
+        self.assertEqual(cpu.xdata[self.SLEEP_LOW], 0)
+
+    def test_switch2_wake_raises_hpd_on_the_third_poll(self):
+        for polls in (0, 1):
+            cpu = self.switch2(0x20, dp_state=0x1A, sleep_low=1, polls=polls)
+            self.assertFalse(self.bit(cpu, 0x47))
+            self.assertEqual((cpu.xdata[self.SLEEP_LOW], cpu.xdata[self.POLL_CNT]), (1, polls + 1))
+        cpu = self.switch2(0x20, dp_state=0x1A, sleep_low=1, polls=2)
+        self.assertTrue(self.bit(cpu, 0x47))                     # step 11 raises it
+        self.assertEqual((cpu.xdata[self.SLEEP_LOW], cpu.xdata[self.POLL_CNT]), (0, 0))
+        cpu = self.switch2(0x20, dp_state=0x9A, sleep_low=1, polls=2)   # came back
+        self.assertFalse(self.bit(cpu, 0x47))
+        cpu = self.switch2(0x20, dp_state=0x1A)                  # not lowered by us
+        self.assertFalse(self.bit(cpu, 0x47))
+        self.assertEqual(cpu.xdata[self.POLL_CNT], 0)
+
+    def test_switch2_other_commands_untouched(self):
+        for cmd, args in ((0x23, (0,)), (0x23, (2,)), (0x23, (0x101,)), (0x41, (0,)),
+                          (0x51, (0,)), (0x29, (0, 0, 0x64))):
+            with self.subTest(cmd=hex(cmd), args=args):
+                cpu = self.switch2(cmd, *args, dp_state=0x1A, sleep_low=1, polls=2)
+                self.assertFalse(self.bit(cpu, 0x47) or self.bit(cpu, 0x1C))
+                self.assertEqual((cpu.xdata[self.SLEEP_LOW], cpu.xdata[self.POLL_CNT]), (1, 2))
+
+    def test_switch2_sleep_flag_cleared_on_reset(self):
+        cpu = self.cpu(False)
+        cpu.xdata[self.SLEEP_LOW] = cpu.xdata[self.POLL_CNT] = 1
+        cpu.iram[0x28] |= 0xE0
+        self.assertEqual(self.run_until(cpu, 0x7990, {0x7994}), 0x7994)
+        self.assertEqual((cpu.xdata[self.SLEEP_LOW], cpu.xdata[self.POLL_CNT]), (0, 0))
+        self.assertEqual(cpu.iram[0x28] & 0xE0, 0)
 
     # ------------------------------------------------------------ power / Type-C
     CHARGER = {  # charger PDOs: (volt 50 mV, current 10 mA)

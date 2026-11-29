@@ -24,6 +24,7 @@ firmware. Background and the full story: <https://blog.nozomi.space/posts/sw2_do
 | The hub asks a PD 3.0 device for its identity first: only a Nintendo console (VID 057E) gets the Switch 2 dock identity; other PD 3.0 devices see the stock VIA identity (VID 2109, PID 0103). PD 2.0 devices are not asked: with a charger they get the Switch 1 dock identity (the Switch 1 can't be asked before it asks the hub); powered by a PD 2.0 device, the hub reports the stock identity | Phones, laptops and other docks see the hub as what it is |
 | Power offer: the stock 7 W hub reserve stays on every charger PDO, except that 15 V never drops below min(charger current, 2.6 A); 5 V is the charger's current minus 7 W instead of a fixed 0.9 A | Switch 1 and Switch 2 dock in HOS with the **official Switch 1 power supply** (15 V / 2.6 A passes through) |
 | When the Switch 1 toggles the dock's DP signal after waking (Nintendo command 0x1C, off then on), the hub reports HPD low and then high in DP Attention messages, as an official dock's hot-plug does | The Switch 1's **picture comes back after sleep** without replugging |
+| When the Switch 2 goes to sleep (Nintendo command 0x23 with argument 1), the hub reports HPD low; on the 3rd 0x20 poll after it, HPD high again. Modelled on a third-party Switch 2 dock's firmware, which switches its video side off on that command | The Switch 2's picture comes back on **every other wake** (see the limits below) |
 
 ### Realtek RTD2142 (DisplayPort → HDMI/DP/VGA converter)
 
@@ -42,7 +43,8 @@ The replies to Nintendo's version queries are copied from the official docks; th
 not versions of anything in this hub, and no feature behind those commands is
 implemented. Unknown commands still get the stock firmware's "Not supported" reply.
 
-Tested on hardware: Switch 2 TV mode, HDR (HDMI and DP), 1440p60/120; Switch 1 TV mode
+Tested on hardware: Switch 2 TV mode, HDR (HDMI and DP), 1440p60/120, wake from sleep
+(every other wake); Switch 1 TV mode
 in HOS and Linux, including wake from sleep, with a 15 V / 3 A charger and with the official Switch 1 power supply;
 a Linux PC on the HDMI and DP outputs, including HDR on DP. The VGA output was not
 tested with the patched firmware.
@@ -59,12 +61,12 @@ tested with the patched firmware.
 - **The Nintendo identity is required.** With the stock VIA identity (VID 2109,
   PID 0103) neither console tries to dock, which is why the hub asks PD 3.0 devices for
   their identity first instead of reporting a Nintendo dock to everyone.
-- **Switch 2: no picture after sleep.** After waking, the monitor gets no signal on either
-  output and the hub has to be replugged; the console still considers itself docked. An
-  HPD event alone doesn't help (replugging the monitor cable doesn't bring it back), so
-  the console waits for something else, probably a Nintendo command or reply around
-  sleep that the hub doesn't handle. Finding it needs a USB-PD capture of an official
-  Switch 2 dock during sleep and wake.
+- **Switch 2: picture after sleep on every other wake.** Wakes alternate between no
+  signal and a picture (black, picture, black, picture, ...); after a black wake,
+  sleeping and waking again brings the picture back, no replug needed. Without the
+  HPD-low report at sleep no wake recovers, and a HPD pulse at wake alone does nothing.
+  What the console's quick wake path waits for is still unknown; it needs a record of
+  the Nintendo messages around a failed and a working wake.
 - **VRR does not work.** The Switch offers it because the hub looks like the official
   dock; **turn VRR off** in the Switch settings.
 - **1440p120 HDR is 8-bit on HDMI and not offered on DP.** The cable's four high-speed
@@ -99,7 +101,7 @@ firmware. The patcher only accepts these exact stock images and refuses anything
 
 | Image | Size | Stock SHA-256 | Patched SHA-256 |
 |---|---|---|---|
-| VL103 PD firmware 10.48.3.22 | 32 KiB | `3763c9f3ed64316dc2faeb94dfe14dfb18da4fb1589298740a27979f3737cff3` | `6b6803616ce97f6a5a8a7ade07955741e59d44e6ab574a552716ba54e1853dfd` |
+| VL103 PD firmware 10.48.3.22 | 32 KiB | `3763c9f3ed64316dc2faeb94dfe14dfb18da4fb1589298740a27979f3737cff3` | `6f14d6976c77ba4ef0fb6e26862d8ce5e3e9a7a39b120a5fcb1f032103db0822` |
 | RTD2142 flash | 2 MiB | `17eea7286255892698066e0b46085dcb5a42855f9797f067041c2ee45104d802` | `b63076d3dde8e10653d29be1c7eefb2068a5b80d989c546843e41103c038f8b9` |
 
 If your dump has a different hash, your hub has different firmware and these
@@ -215,7 +217,7 @@ switch2-hub-patcher identify *.bin
 
 Each patch is 8051 assembly (`switch2_hub_patcher/asm/`) plus a Python builder that
 checks the exact input hash, the original bytes at every hook and that the patch
-space is erased, then fixes the VL103 CRC-16. The VL103 patch is applied as eleven
+space is erased, then fixes the VL103 CRC-16. The VL103 patch is applied as twelve
 consecutive steps and the RTD2142 patch as three, the same ones tested on hardware;
 every intermediate and final image must match the recorded hash, so a different SDCC
 output is caught. Later steps can refine earlier ones: VL103 step 2 lowered the hub's
